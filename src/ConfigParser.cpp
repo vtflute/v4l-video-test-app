@@ -10,6 +10,7 @@
 #include <fstream>
 
 #include "ConfigParser.h"
+#include "Trace.h"
 #include "V4l2Codec.h"
 
 #ifndef _LINUX_
@@ -59,6 +60,7 @@ std::unordered_set<std::string> MandatoryCtrls = {
 #define CHECK_TRUE(cond, msg)       \
     if ((cond) != true) {           \
         printf("Error: %s\n", msg); \
+        PrintCurrentTrace(msg);     \
         return -EINVAL;             \
     }
 
@@ -133,14 +135,19 @@ static int getConfigs(Json::Value allConfigs, ConfigureStruct& config, std::stri
             CHECK_TRUE(cfgIdx["Fnum"].empty(), "StaticConfigs doesnt need Fnum");
             lCtrls->fnum = -1;
             config.staticControls.push_back(lCtrls);
-
+        } else if (Configs.compare("StaticOptions") == 0) {
+            if (MandatoryCtrls.find(cfgIdx["Id"].asString()) != MandatoryCtrls.end()) {
+                count++;
+            }
+            CHECK_TRUE(cfgIdx["Fnum"].empty(), "StaticOptions doesnt need Fnum");
+            lCtrls->fnum = -1;
+            config.staticOptions.push_back(lCtrls);
         } else if (Configs.compare("DynamicControls") == 0) {
             CHECK_TRUE(!cfgIdx["Fnum"].empty(), "DynamicConfigs need Fnum");
             CHECK_TRUE(cfgIdx["Fnum"].isInt(), "Configs::Fnum is Int");
 
             lCtrls->fnum = cfgIdx["Fnum"].asInt();
             config.dynamicControls.push_back(lCtrls);
-
         } else if (Configs.compare("DynamicCommands") == 0) {
             CHECK_TRUE(!cfgIdx["Fnum"].empty(), "DynamicConfigs need Fnum");
             CHECK_TRUE(cfgIdx["Fnum"].isInt(), "Configs::Fnum is int");
@@ -155,6 +162,7 @@ static int getConfigs(Json::Value allConfigs, ConfigureStruct& config, std::stri
     if (Configs.compare("StaticControls") == 0) {
         if (count < MandatoryCtrls.size()) {
             printf("Mandatory controls not found!!!\n");
+            PrintCurrentTrace("ConfigParser::getConfigs: mandatory controls not found");
             return -EINVAL;
         }
     }
@@ -164,6 +172,7 @@ static int getConfigs(Json::Value allConfigs, ConfigureStruct& config, std::stri
 
 static int readFileToString(const std::string& path, std::string* content) {
     if (!content) {
+        PrintCurrentTrace("ConfigParser::readFileToString: null content");
         return -EINVAL;
     }
     if (std::ifstream fs{path, std::ios::in | std::ios::binary | std::ios::ate /* seek to end */}) {
@@ -181,6 +190,7 @@ static int readFileToString(const std::string& path, std::string* content) {
         } while (!fs.eof() && fs.gcount() == kCacheSize);
     } else {
         printf("Failed to open file (%s) for reading", path.c_str());
+        PrintCurrentTrace("ConfigParser::readFileToString: open file failed");
         return -EINVAL;
     }
 
@@ -202,17 +212,20 @@ int parseJsonConfigs(
     ret = readFileToString(path, &jsonString);
     if (ret) {
         printf("Error: Read configure file failed - %s\n", path.c_str());
+        PrintCurrentTrace("ConfigParser::parseJsonConfigs: read configure file failed");
         return -EINVAL;
     }
 
     ret = reader->parse(&*jsonString.begin(), &*jsonString.end(), &allConfigs, &errorMessage);
     if (!ret) {
         printf("Error: Parse configuration failed - %s\n", errorMessage.c_str());
+        PrintCurrentTrace("ConfigParser::parseJsonConfigs: parse configuration failed");
         return -EINVAL;
     }
 
     if (allConfigs.empty()) {
         printf("Error: Check config not empty\n");
+        PrintCurrentTrace("ConfigParser::parseJsonConfigs: empty config");
         return -EINVAL;
     }
 
@@ -234,6 +247,7 @@ int parseJsonConfigs(
         }
         CHECK_MANDATORY(testConfig, CodecName, String);
         CHECK_MANDATORY(testConfig, PixelFormat, String);
+        CHECK_OPTIONAL(testConfig, MemoryType, String, "");
 
         CHECK_MANDATORY(testConfig, Width, Int);
         CHECK_MANDATORY(testConfig, Height, Int);
@@ -246,15 +260,25 @@ int parseJsonConfigs(
             CHECK_MANDATORY(testConfig, FrameRate, Int);
             CHECK_OPTIONAL(testConfig, InputBufferCount, Int, 32);
             CHECK_OPTIONAL(testConfig, OutputBufferCount, Int, 32);
+            CHECK_OPTIONAL(testConfig, DownScaleWidth, Int, 0);
+            CHECK_OPTIONAL(testConfig, DownScaleHeight, Int, 0);
         } else {
             CHECK_OPTIONAL(testConfig, InputBufferCount, Int, 16);
             CHECK_OPTIONAL(testConfig, OutputBufferCount, Int, 16);
+            CHECK_OPTIONAL(testConfig, LowLatencyDecoding, Int, 0);
         }
 
         ret = getConfigs(testConfig, config, "StaticControls");
         if (ret) {
             printf("Static configs are mandatory for Encoder!\n");
+            PrintCurrentTrace("ConfigParser::parseJsonConfigs: static configs failed");
             return ret;
+        }
+
+        ret = getConfigs(testConfig, config, "StaticOptions");
+        if (ret) {
+            printf("Static options are not mandatory for Encoder!\n");
+            return 0;
         }
 
         ret = getConfigs(testConfig, config, "DynamicControls");
@@ -269,8 +293,7 @@ int parseJsonConfigs(
             return 0;
         }
 
-        Json::FastWriter writer;
-        std::string testCaseName = writer.write(testcase["Name"]);
+        std::string testCaseName = testcase["Name"].asString();
         mapTestCasesConfig[testCaseName] = config;
     }
 

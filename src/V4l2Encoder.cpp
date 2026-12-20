@@ -11,6 +11,7 @@
 #include <linux/dma-buf.h>
 
 #include "FFYUVParser.h"
+#include "Trace.h"
 #include "V4l2Encoder.h"
 
 #define ALIGN(num, to) (((num) + (to - 1)) & (~(to - 1)))
@@ -46,30 +47,29 @@ int V4l2Encoder::init() {
     mDomain = V4L2_CODEC_TYPE_ENCODER;
 
     ret = mV4l2Driver->Open(mDomain);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::init: Open failed");
     ret = mV4l2Driver->setCodecPixelFmt(OUTPUT_MPLANE, mCodecFmt);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::init: set output codec pixel format failed");
     ret = mV4l2Driver->setCodecPixelFmt(INPUT_MPLANE, mPixelFmt);
-    if (ret) {
-        return ret;
-    }
-    ret = mV4l2Driver->OpenDMAHeap("system");
-    if (ret) {
-        return ret;
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::init: set input pixel format failed");
+    if (mMemoryType != V4L2_MEMORY_MMAP) {
+        // Only try to open dma_heap when memory type is not set to V4L2_MEMORY_MMAP
+        ret = mV4l2Driver->OpenDMAHeap("system");
+        if (ret && (mMemoryType == V4L2_MEMORY_DMABUF)) {
+            LOGE("Error: failed to open dma_heap while V4L2_MEMORY_DMABUF designated.\n");
+            PrintCurrentTrace("V4l2Encoder::init: OpenDMAHeap failed");
+            return ret;
+        } else if (ret && (mMemoryType == 0)) {
+            setMemoryType("MMAP");
+        } else {
+            setMemoryType("DMA_BUF");
+        }
     }
     ret = mV4l2Driver->createPollThread();
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::init: createPollThread failed");
     memset(&caps, 0, sizeof(caps));
     ret = mV4l2Driver->queryCapabilities(&caps);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::init: queryCapabilities failed");
 
     return 0;
 }
@@ -77,7 +77,9 @@ int V4l2Encoder::init() {
 void V4l2Encoder::deinit() {
     mV4l2Driver->stopPollThread();
     mV4l2Driver->Close();
-    mV4l2Driver->CloseDMAHeap();
+    if (mMemoryType == V4L2_MEMORY_DMABUF) {
+        mV4l2Driver->CloseDMAHeap();
+    }
 }
 
 int V4l2Encoder::initFFYUVParser(std::string inputPath, int width, int height, std::string pixfmt) {
@@ -85,9 +87,11 @@ int V4l2Encoder::initFFYUVParser(std::string inputPath, int width, int height, s
     mYUVParser = std::make_shared<FFYUVParser>(inputPath, resolution, pixfmt,
                                                mSessionId);
     if (mYUVParser == nullptr) {
+        PrintCurrentTrace("V4l2Encoder::initFFYUVParser: make_shared failed");
         return -1;
     }
     if (mYUVParser->init() < 0) {
+        PrintCurrentTrace("V4l2Encoder::initFFYUVParser: parser init failed");
         return -1;
     }
     return 0;
@@ -126,6 +130,11 @@ int V4l2Encoder::queryControlsAVC(uint32_t level) {
 
     ret = mV4l2Driver->queryControl(&queryctrl);
     if (ret != 0) {
+        LOGW("WARNING: failed to query AVC level. Will remove from static ctrls.\n");
+        mStaticControls.remove_if([](auto ctrlInfo) {
+            return ctrlInfo->id == V4L2_CID_MPEG_VIDEO_H264_LEVEL;
+        });
+        PrintCurrentTrace("V4l2Encoder::queryControlsAVC: query AVC level failed");
         return -1;
     }
 
@@ -146,6 +155,7 @@ int V4l2Encoder::queryControlsAVC(uint32_t level) {
         }
     }
 
+    PrintCurrentTrace("V4l2Encoder::queryControlsAVC: requested level not supported");
     return -1;
 }
 
@@ -160,6 +170,11 @@ int V4l2Encoder::queryControlsHEVC(uint32_t level, uint32_t tier) {
 
     ret = mV4l2Driver->queryControl(&queryCtrlTier);
     if (ret != 0) {
+        LOGW("WARNING: failed to query HEVC tier. Will remove from static ctrls.\n");
+        mStaticControls.remove_if([](auto ctrlInfo){
+            return ctrlInfo->id == V4L2_CID_MPEG_VIDEO_HEVC_TIER;
+        });
+        PrintCurrentTrace("V4l2Encoder::queryControlsHEVC: query HEVC tier failed");
         return -1;
     }
 
@@ -170,6 +185,11 @@ int V4l2Encoder::queryControlsHEVC(uint32_t level, uint32_t tier) {
 
     ret = mV4l2Driver->queryControl(&queryCtrlLevel);
     if (ret != 0) {
+        LOGW("WARNING: failed to query HEVC level. Will remove from static ctrls.\n");
+        mStaticControls.remove_if([](auto ctrlInfo){
+            return ctrlInfo->id == V4L2_CID_MPEG_VIDEO_HEVC_LEVEL;
+        });
+        PrintCurrentTrace("V4l2Encoder::queryControlsHEVC: query HEVC level failed");
         return -1;
     }
 
@@ -210,6 +230,7 @@ int V4l2Encoder::queryControlsHEVC(uint32_t level, uint32_t tier) {
         return 0;
     }
 
+    PrintCurrentTrace("V4l2Encoder::queryControlsHEVC: requested level/tier not supported");
     return -1;
 }
 
@@ -233,9 +254,7 @@ int V4l2Encoder::configureInput() {
     fsize.index = 0;
     fsize.pixel_format = mPixelFmt;
     ret = mV4l2Driver->enumFramesize(&fsize);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureInput: enumFramesize failed");
 
     /* query driver recommended frameintervals */
     memset(&fival, 0, sizeof(fival));
@@ -244,16 +263,14 @@ int V4l2Encoder::configureInput() {
     fival.width = mWidth;
     fival.height = mHeight;
     ret = mV4l2Driver->enumFrameInterval(&fival);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureInput: enumFrameInterval failed");
 
     memset(&fmt, 0, sizeof(fmt));
     fmt.type = INPUT_MPLANE;
     ret = mV4l2Driver->getFormat(&fmt);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureInput: getFormat failed");
+    LOGV("%s: Setting ColorPrimaries: %d, MatrixCoeff: %d, TransferChar:%d, VideoRange:%d\n", __func__,
+            mInputColorPrimaries, mInputMatrixCoeff, mInputTransferChar, mInputVideoRange);
     fmt.fmt.pix_mp.width = mWidth;
     fmt.fmt.pix_mp.height = mHeight;
     fmt.fmt.pix_mp.colorspace = mInputColorPrimaries;
@@ -261,13 +278,13 @@ int V4l2Encoder::configureInput() {
     fmt.fmt.pix_mp.xfer_func = mInputTransferChar;
     fmt.fmt.pix_mp.quantization = mInputVideoRange;
     ret = mV4l2Driver->setFormat(&fmt);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureInput: setFormat failed");
     mInputColorPrimaries = fmt.fmt.pix_mp.colorspace;
     mInputMatrixCoeff = fmt.fmt.pix_mp.ycbcr_enc;
     mInputTransferChar = fmt.fmt.pix_mp.xfer_func;
     mInputVideoRange = fmt.fmt.pix_mp.quantization;
+    LOGV("%s: ColorPrimaries: %d, MatrixCoeff: %d, TransferChar:%d, VideoRange:%d set.\n", __func__,
+            mInputColorPrimaries, mInputMatrixCoeff, mInputTransferChar, mInputVideoRange);
     mInputSize = fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
     mStride = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
     mScanline = calc_scanline_aligned(mHeight, mStride, mInputSize, mPixelFmt);
@@ -281,6 +298,7 @@ int V4l2Encoder::configureInput() {
         sel.r.width = mWidth;
         sel.r.height = mHeight;
         if (mV4l2Driver->setSelection(&sel)) {
+            PrintCurrentTrace("V4l2Encoder::configureInput: setSelection failed");
             return -EINVAL;
         }
         mCropLeft = sel.r.left;
@@ -294,14 +312,13 @@ int V4l2Encoder::configureInput() {
         mCropHeight = mHeight;
     }
 
-#if 0
     ctrl.id = V4L2_CID_MIN_BUFFERS_FOR_OUTPUT;
     ret = mV4l2Driver->getControl(&ctrl);
     if (ret) {
-        return ret;
+        LOGW("WARNING: Failed to query min input buffer count. Use default values\n");
+    } else {
+        mMinInputCount = ctrl.value;
     }
-    mMinInputCount = ctrl.value;
-#endif
 
     if (mActualInputCount < mMinInputCount) {
         LOGV("update input count from %d to %d\n", mActualInputCount,
@@ -311,12 +328,10 @@ int V4l2Encoder::configureInput() {
 
     memset(&reqBufs, 0, sizeof(reqBufs));
     reqBufs.type = INPUT_MPLANE;
-    reqBufs.memory = V4L2_MEMORY_DMABUF;
+    reqBufs.memory = mMemoryType;
     reqBufs.count = mActualInputCount;
     ret = mV4l2Driver->reqBufs(&reqBufs);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureInput: reqBufs failed");
     mActualInputCount = reqBufs.count;
     LOGI("%s: %d input buffers got from reqBufs\n", __func__, mActualInputCount);
 
@@ -324,7 +339,7 @@ int V4l2Encoder::configureInput() {
 }
 
 int V4l2Encoder::configureOutput() {
-    LOGV("V4l2Encoder::configureOutput().");
+    LOGV("V4l2Encoder::configureOutput().\n");
     struct v4l2_format fmt;
     struct v4l2_requestbuffers reqBufs;
     struct v4l2_control ctrl;
@@ -333,19 +348,24 @@ int V4l2Encoder::configureOutput() {
     memset(&fmt, 0, sizeof(fmt));
     fmt.type = OUTPUT_MPLANE;
     ret = mV4l2Driver->getFormat(&fmt);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureOutput: getFormat failed");
     mOutputSize = fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
 
-#if 0
+
+    if (mDownScaleWidth && mDownScaleHeight) {
+        fmt.fmt.pix_mp.width = mDownScaleWidth;
+        fmt.fmt.pix_mp.height = mDownScaleHeight;
+        ret = mV4l2Driver->setFormat(&fmt);
+        TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureOutput: set downscale format failed");
+    }
+
     ctrl.id = V4L2_CID_MIN_BUFFERS_FOR_CAPTURE;
     ret = mV4l2Driver->getControl(&ctrl);
     if (ret) {
-        return ret;
+        LOGW("WARNING: Failed to query min output buffer count. Use default values\n");
+    } else {
+        mMinOutputCount = ctrl.value;
     }
-    mMinOutputCount = ctrl.value;
-#endif
 
     if (mActualOutputCount < mMinOutputCount) {
         LOGV("update output count from %d to %d\n", mActualOutputCount,
@@ -358,12 +378,10 @@ int V4l2Encoder::configureOutput() {
 
     memset(&reqBufs, 0, sizeof(reqBufs));
     reqBufs.type = OUTPUT_MPLANE;
-    reqBufs.memory = V4L2_MEMORY_DMABUF;
+    reqBufs.memory = mMemoryType;
     reqBufs.count = mActualOutputCount;
     ret = mV4l2Driver->reqBufs(&reqBufs);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::configureOutput: reqBufs failed");
     mActualOutputCount = reqBufs.count;
     LOGI("%s: %d output buffers got from reqBufs\n", __func__,
         mActualOutputCount);
@@ -372,45 +390,57 @@ int V4l2Encoder::configureOutput() {
 
 int V4l2Encoder::feedInputDataToV4l2Buffer(std::shared_ptr<v4l2_buffer> buf,
                                            bool& eos, uint32_t frameCount) {
-    struct dma_buf_sync sync;
-    int ret = 0;
-    auto itr = mInputDMABuffersPool.find(buf->index);
-    if (itr == mInputDMABuffersPool.end()) {
-        LOGE("Error: no DMA buffer found for buffer index: %d\n", buf->index);
-        return -EINVAL;
-    }
-    auto& dmaBuf = (*itr).second;
-
-    MapBuf map(NULL, dmaBuf->mSize, PROT_READ | PROT_WRITE, MAP_SHARED, dmaBuf->mFd, 0);
-    if (!map.isMapSucess()) {
-        LOGE("Error: failed to mmap output buffer\n");
-        return -EINVAL;
-    }
-    void* bufAddr = map.getMappedAddr();
-
-    // LOG("%d Mapped input buffer ptr: %p\n", buf->index, bufAddr);
+    int ret = 0, pkt_size = 0;
+    void* bufAddr = nullptr;
     int frmWidth = getFrameWidth(), frmHeight = getFrameHeight();
     int frmStride = getFrameStride(), frmScanline = getFrameScanline();
-
-    memset(bufAddr, 0, getInputSize());
-
-    sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE;
-    ret = ioctl(dmaBuf->mFd, DMA_BUF_IOCTL_SYNC, &sync);
-    if (ret) {
-        LOGD("input read DMA_BUF_SYNC_START failed with err = %d\n", ret);
+    auto itr = mInputBuffersPool.find(buf->index);
+    if (itr == mInputBuffersPool.end()) {
+        LOGE("Error: no DMA buffer found for buffer index: %d\n", buf->index);
+        PrintCurrentTrace("V4l2Encoder::feedInputDataToV4l2Buffer: no DMA buffer found");
+        return -EINVAL;
     }
-    int pkt_size = mYUVParser->fillPacketData(bufAddr, frmWidth, frmHeight, frmStride, frmScanline,
-                                              mPixelFmt, eos);
-    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-    ret = ioctl(dmaBuf->mFd, DMA_BUF_IOCTL_SYNC, &sync);
-    if (ret) {
-        LOGD("input read DMA_BUF_SYNC_END failed with err = %d\n", ret);
-    }
+    auto& buffer = itr->second;
 
-    buf->m.planes[0].bytesused = pkt_size;
-    buf->m.planes[0].data_offset = 0;
-    buf->m.planes[0].length = getInputSize();
-    buf->m.planes[0].m.fd = dmaBuf->mFd;
+    if (mMemoryType == V4L2_MEMORY_DMABUF) {
+        auto dmaBuf = std::dynamic_pointer_cast<DMABuffer>(buffer);
+        struct dma_buf_sync sync;
+        MapBuf map(NULL, dmaBuf->mSize, PROT_READ | PROT_WRITE, MAP_SHARED, dmaBuf->mFd, 0);
+        if (!map.isMapSucess()) {
+            LOGE("Error: failed to mmap output buffer\n");
+            PrintCurrentTrace("V4l2Encoder::feedInputDataToV4l2Buffer: mmap input buffer failed");
+            return -EINVAL;
+        }
+        bufAddr = map.getMappedAddr();
+        // LOG("%d Mapped input buffer ptr: %p\n", buf->index, bufAddr);
+
+        memset(bufAddr, 0, getInputSize());
+        sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE;
+        ret = ioctl(dmaBuf->mFd, DMA_BUF_IOCTL_SYNC, &sync);
+        if (ret) {
+            LOGD("input read DMA_BUF_SYNC_START failed with err = %d\n", ret);
+        }
+        pkt_size = mYUVParser->fillPacketData(bufAddr, frmWidth, frmHeight, frmStride, frmScanline,
+                                                mPixelFmt, eos);
+        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+        ret = ioctl(dmaBuf->mFd, DMA_BUF_IOCTL_SYNC, &sync);
+        if (ret) {
+            LOGD("input read DMA_BUF_SYNC_END failed with err = %d\n", ret);
+        }
+
+        buf->m.planes[0].bytesused = pkt_size;
+        buf->m.planes[0].data_offset = 0;
+        buf->m.planes[0].length = getInputSize();
+        buf->m.planes[0].m.fd = dmaBuf->mFd;
+    } else if (mMemoryType == V4L2_MEMORY_MMAP) {
+        auto mmapBuf = std::dynamic_pointer_cast<MMAPBuffer>(buffer);
+        bufAddr = mmapBuf->start[0];
+        pkt_size = mYUVParser->fillPacketData(bufAddr, frmWidth, frmHeight, frmStride, frmScanline,
+                                                mPixelFmt, eos);
+        buf->m.planes[0].bytesused = pkt_size;
+        buf->m.planes[0].data_offset = 0;
+        buf->m.planes[0].length = getInputSize();
+    }
 
     auto timePerFrame =  (float)(1000000.0 / (1.0 * mFrameRate));
     buf->timestamp.tv_sec = frameCount * (long)(timePerFrame / 1000000);
@@ -434,9 +464,7 @@ int V4l2Encoder::stop() {
     memset(&encCmd, 0, sizeof(encCmd));
     encCmd.cmd = V4L2_ENC_CMD_STOP;
     ret = mV4l2Driver->encCommand(&encCmd);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::stop failed");
     return 0;
 }
 
@@ -445,9 +473,7 @@ int V4l2Encoder::start() {
     memset(&encCmd, 0, sizeof(encCmd));
     encCmd.cmd = V4L2_ENC_CMD_START;
     int ret = mV4l2Driver->encCommand(&encCmd);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::start failed");
     return 0;
 }
 
@@ -460,14 +486,13 @@ int V4l2Encoder::setOperatingRate(unsigned int numer, unsigned int denom) {
     sParm.parm.output.timeperframe.numerator = numer;
     sParm.parm.output.timeperframe.denominator = denom;
     ret = mV4l2Driver->setParm(&sParm);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::setOperatingRate failed");
     return 0;
 }
 
 int V4l2Encoder::setFrameRate(unsigned int numer, unsigned int denom) {
     if (denom == 0) {
+        PrintCurrentTrace("V4l2Encoder::setFrameRate: denominator is zero");
         return -1;
     }
     mFrameRate = (long)denom / (long)numer;
@@ -475,18 +500,16 @@ int V4l2Encoder::setFrameRate(unsigned int numer, unsigned int denom) {
     struct v4l2_streamparm sParm;
     memset(&sParm, 0, sizeof(sParm));
 
-    sParm.type = OUTPUT_MPLANE;
+    sParm.type = INPUT_MPLANE;
     sParm.parm.capture.timeperframe.numerator = numer;
     sParm.parm.capture.timeperframe.denominator = denom;
     int ret = mV4l2Driver->setParm(&sParm);
-    if (ret) {
-        return ret;
-    }
+    TRACE_RETURN_IF_ERROR(ret, "V4l2Encoder::setFrameRate failed");
     return 0;
 }
 
 int V4l2Encoder::queueBuffers(int maxFrameCnt) {
-    int ret = 0, input_try = 0;
+    int ret = 0, retry_count = 0;
     unsigned int frameCounter = 0, LTRIdx = 0;
     auto handleDrainLastEvent = [&]() -> int {
         int ret = 0;
@@ -496,6 +519,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
         ret = start();
         if (ret != 0) {
             LOGE("Error: queueBuffers: resume failed.\n");
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: resume after drain failed");
             return ret;
         }
         return ret;
@@ -506,32 +530,32 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
         ret = stop();
         if (ret) {
             LOGE("Error: queueBuffers: draining failed\n");
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: drain stop failed");
             return ret;
         }
         return ret;
     };
-    auto isInputAvailable = [&]() -> bool { return !mInputBufs.empty(); };
-    auto isOutputAvailable = [&]() -> bool { return !mOutputBufs.empty(); };
-    auto waitForCondition = [&](int sleepMs, int maxRetry, auto condition) -> int {
-        int retry = 0;
-        int midtry = maxRetry / 10 + 1;
-        do {
-            if (condition()) {
-                return 0;
-            }
-            usleep(sleepMs * 1000);
-            if ((retry % midtry) == 0) {
-                LOGD("Waiting:%d tries\n", retry);
-            }
-        } while (++retry < maxRetry);
 
-        return -EINVAL;
+    auto isInputAvailable = [&]() -> bool {
+        std::unique_lock<std::mutex> lock(mInputBufLock);
+        return !mInputBufs.empty();
     };
+
+    auto needWaitForInput = [&]() -> bool {
+        std::unique_lock<std::mutex> lock(mInputBufLock);
+        if (mPendingInputBufs.size() >= getMinInputCount()) {
+            return true;
+        }
+        return false;
+    };
+
+    auto isOutputAvailable = [&]() -> bool { return !mOutputBufs.empty(); };
+
     auto isEndReached = [&maxFrameCnt](bool eos, int frameNum) -> bool {
         return (eos || frameNum >= maxFrameCnt);
     };
     auto getInputBuffer = [&]() -> std::shared_ptr<v4l2_buffer> {
-        std::unique_lock<std::mutex> lock(mBufLock);
+        std::unique_lock<std::mutex> lock(mInputBufLock);
         auto buf = mInputBufs.front();
         mInputBufs.pop_front();
         mPendingInputBufs.push_back(buf);
@@ -552,6 +576,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
         ret = feedInputDataToV4l2Buffer(input, eosReached, frameCounter);
         if (ret) {
             LOGE("Error: feed input data failed.\n");
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: feedInputDataToV4l2Buffer failed");
             return ret;
         }
         if (!isEndReached(eosReached, frameCounter)) {
@@ -559,19 +584,21 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
             ret = queueBuffer(input);
             if (ret) {
                 LOGE("Error: queueBuffer input failed.\n");
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: queue input buffer failed");
                 return ret;
             }
         } else {
             setDrainSent(true);
             ret = handleDrainEvent();
             if (ret) {
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: handleDrainEvent failed");
                 return ret;
             }
         }
         return ret;
     };
     auto queueAvailableOutputBuffers = [&]() -> int {
-        std::unique_lock<std::mutex> lock(mBufLock);
+        std::unique_lock<std::mutex> lock(mOutputBufLock);
         std::shared_ptr<v4l2_buffer> output = nullptr;
         int ret = 0;
 
@@ -580,6 +607,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
             ret = setOutputBufferData(output);
             if (ret) {
                 LOGE("Error: failed to set output buffer data: %d\n", ret);
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: setOutputBufferData failed");
                 return ret;
             }
             if (!isInputPortStarted()) {
@@ -588,6 +616,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
             ret = queueBuffer(output);
             if (ret) {
                 LOGE("Error: %s: output failed\n", __func__);
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: queue output buffer failed");
                 return ret;
             }
         }
@@ -598,6 +627,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
         if (isOutputPortStarted()) {
             ret = queueAvailableOutputBuffers();
             if (ret) {
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: queueAvailableOutputBuffers failed");
                 return ret;
             }
         }
@@ -608,6 +638,7 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
             }
             ret = handleDrainLastEvent();
             if (ret) {
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: handleDrainLastEvent failed");
                 return ret;
             }
             break;
@@ -616,24 +647,40 @@ int V4l2Encoder::queueBuffers(int maxFrameCnt) {
         // Handle Dynamic Commands
         ret = setDynamicCommands(frameCounter);
         if (ret) {
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: setDynamicCommands failed");
             return ret;
         }
 
         // Handle Dynamic Controls
         ret = setDynamicControls(frameCounter);
         if (ret) {
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: setDynamicControls failed");
             return ret;
         }
-        ret = waitForCondition(1000, 1000, [&]() -> bool { return isInputAvailable(); });
-        if (ret) {
-            return ret;
+
+        if (!isInputAvailable()) {
+            if (retry_count >= 100) {
+                LOGE("%s: wait for input buffer timeout(1s)\n", __func__);
+                PrintCurrentTrace("V4l2Encoder::queueBuffers: wait for input buffer timeout");
+                return -ETIMEDOUT;
+            }
+            if (needWaitForInput()) {
+                retry_count++;
+                usleep(10 * 1000);
+                continue;
+            }
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: input buffer unavailable");
+            return -ENOMEM;
         }
+
         ret = prepareAndQueueInputBuffer();
         if (ret) {
+            PrintCurrentTrace("V4l2Encoder::queueBuffers: prepareAndQueueInputBuffer failed");
             return ret;
         }
         LOGD("%s: %u frames queued.\n", __func__, frameCounter);
         frameCounter++;
+        retry_count = 0;
     }
 
     return ret;
@@ -679,58 +726,78 @@ void V4l2Encoder::logV4l2BufferDataToFile(std::uint8_t* buffer, int buffer_len, 
 #endif
 }
 
-int V4l2Encoder::writeDumpDataToFile(v4l2_buffer* buffer) {
-    struct dma_buf_sync sync;
+int V4l2Encoder::writeDumpDataToFile(v4l2_buffer* buf) {
+    std::unique_lock<std::mutex> lock(mOutputBufLock);
     std::uint8_t* pBuffer = nullptr;
+    std::unique_ptr<MapBuf> map = nullptr;
     int ret = 0;
-    MapBuf map(NULL, buffer->m.planes[0].length, PROT_READ, MAP_SHARED, buffer->m.planes[0].m.fd,
-               0);
 
-    if (!map.isMapSucess()) {
-        LOGE("Error: failed to mmap output buffer\n");
-        return -EINVAL;
+    if (mMemoryType == V4L2_MEMORY_DMABUF) {
+        map = std::make_unique<MapBuf>(nullptr, buf->m.planes[0].length, PROT_READ, MAP_SHARED, buf->m.planes[0].m.fd, 0);
+        if (!map->isMapSucess()) {
+            LOGE("Error: failed to mmap output buffer\n");
+            PrintCurrentTrace("V4l2Encoder::writeDumpDataToFile: mmap output buffer failed");
+            return -EINVAL;
+        }
+        pBuffer = (std::uint8_t*)map->getMappedAddr();
+    } else if (mMemoryType == V4L2_MEMORY_MMAP) {
+        auto itr = mOutputBuffersPool.find(buf->index);
+        if (itr == mInputBuffersPool.end()) {
+            LOGE("Error: no mmap buffer found for buffer index: %d\n", buf->index);
+            PrintCurrentTrace("V4l2Encoder::writeDumpDataToFile: no mmap output buffer found");
+            return -EINVAL;
+        }
+        auto& buffer = itr->second;
+        auto mmapBuf = std::dynamic_pointer_cast<MMAPBuffer>(buffer);
+        pBuffer = (std::uint8_t*)mmapBuf->start[0];
     }
-    pBuffer = (std::uint8_t*)map.getMappedAddr();
 
     LOGD("Writing %d bytes to output, first 8 bytes: [%x %x %x %x %x %x %x "
         "%x]\n",
-        buffer->m.planes[0].bytesused, pBuffer[0], pBuffer[1], pBuffer[2],
+        buf->m.planes[0].bytesused, pBuffer[0], pBuffer[1], pBuffer[2],
         pBuffer[3], pBuffer[4], pBuffer[5], pBuffer[6], pBuffer[7]);
     if (isNALEncodingEnabled()) {
-        ret = replaceNalSizeWAndWrite(pBuffer, buffer->m.planes[0].bytesused);
+        ret = replaceNalSizeWAndWrite(pBuffer, buf->m.planes[0].bytesused);
         if (ret != 0) {
+            PrintCurrentTrace("V4l2Encoder::writeDumpDataToFile: replaceNalSizeWAndWrite failed");
             return ret;
         }
         return 0;
     }
 
-    sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
-    ret = ioctl(buffer->m.planes[0].m.fd, DMA_BUF_IOCTL_SYNC, &sync);
-    if (ret) {
-        LOGD("Save encode DMA_BUF_SYNC_START failed with err = %d\n",
-            ret);
+    if (mMemoryType == V4L2_MEMORY_DMABUF) {
+        struct dma_buf_sync sync;
+        sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
+        ret = ioctl(buf->m.planes[0].m.fd, DMA_BUF_IOCTL_SYNC, &sync);
+        if (ret) {
+            LOGD("Save encode DMA_BUF_SYNC_START failed with err = %d\n",
+                ret);
+        }
+        fwrite(pBuffer, buf->m.planes[0].bytesused, 1, mOutputDumpFile);
+        logV4l2BufferDataToFile(pBuffer, buf->m.planes[0].bytesused, mEncodedBufferReceieved);
+        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+        ret = ioctl(buf->m.planes[0].m.fd, DMA_BUF_IOCTL_SYNC, &sync);
+        if (ret) {
+            LOGD("Save encode DMA_BUF_SYNC_END failed with err = %d\n", ret);
+        }
+    } else if (mMemoryType == V4L2_MEMORY_MMAP) {
+        fwrite(pBuffer, buf->m.planes[0].bytesused, 1, mOutputDumpFile);
+        logV4l2BufferDataToFile(pBuffer, buf->m.planes[0].bytesused, mEncodedBufferReceieved);
     }
-    fwrite(pBuffer, buffer->m.planes[0].bytesused, 1, mOutputDumpFile);
-    logV4l2BufferDataToFile(pBuffer, buffer->m.planes[0].bytesused, mEncodedBufferReceieved);
-    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
-    ret = ioctl(buffer->m.planes[0].m.fd, DMA_BUF_IOCTL_SYNC, &sync);
-    if (ret) {
-        LOGD("Save encode DMA_BUF_SYNC_END failed with err = %d\n", ret);
-    }
-
     return 0;
 }
 
 int V4l2EncoderCB::onBufferDone(v4l2_buffer* buffer) {
-    std::unique_lock<std::mutex> lock(mEnc->mBufLock);
     int ret = 0;
     auto putInputBufferLocked = [&](v4l2_buffer* buf) -> int {
+        std::unique_lock<std::mutex> lock(mEnc->mInputBufLock);
         auto& inputBufs = mEnc->mInputBufs;
         auto& pendingInputBufs = mEnc->mPendingInputBufs;
 
         auto itr = std::find_if(pendingInputBufs.begin(), pendingInputBufs.end(),
                                 [&buf](auto in) -> bool { return in->index == buf->index; });
         if (itr == pendingInputBufs.end()) {
+            PrintCurrentTrace("V4l2EncoderCB::onBufferDone: input buffer not pending");
             return -EINVAL;
         }
 
@@ -739,12 +806,14 @@ int V4l2EncoderCB::onBufferDone(v4l2_buffer* buffer) {
         return 0;
     };
     auto putOutputBufferLocked = [&](v4l2_buffer* buf) -> int {
+        std::unique_lock<std::mutex> lock(mEnc->mOutputBufLock);
         auto& outputBufs = mEnc->mOutputBufs;
         auto& pendingOutputBufs = mEnc->mPendingOutputBufs;
 
         auto itr = std::find_if(pendingOutputBufs.begin(), pendingOutputBufs.end(),
                                 [&buf](auto in) -> bool { return in->index == buf->index; });
         if (itr == pendingOutputBufs.end()) {
+            PrintCurrentTrace("V4l2EncoderCB::onBufferDone: output buffer not pending");
             return -EINVAL;
         }
 
@@ -766,7 +835,8 @@ int V4l2EncoderCB::onBufferDone(v4l2_buffer* buffer) {
             return ret;
         }
         if (mEnc->mOutputDumpFile && buffer->m.planes[0].bytesused) {
-            mEnc->writeDumpDataToFile(buffer);
+            ret = mEnc->writeDumpDataToFile(buffer);
+            TRACE_RETURN_IF_ERROR(ret, "V4l2EncoderCB::onBufferDone: writeDumpDataToFile failed");
         }
         if (buffer->flags & V4L2_BUF_FLAG_LAST) {
             buffer->flags &= ~V4L2_BUF_FLAG_LAST;

@@ -54,19 +54,24 @@ struct ConfigureStruct {
     int FrameRate;
     int PauseAtFrame;
     int OperatingRate;
+    int DownScaleWidth;
+    int DownScaleHeight;
     int PauseDurationMS;
     int InputBufferCount;
     int OutputBufferCount;
+    int LowLatencyDecoding;
 
     std::string Domain;
     std::string CodecName;
     std::string InputPath;
     std::string Outputpath;
     std::string PixelFormat;
+    std::string MemoryType;
     std::string VideoDevice;
     std::string DumpInputPath;
 
     std::list<std::shared_ptr<EventConfig>> staticControls;
+    std::list<std::shared_ptr<EventConfig>> staticOptions;
     std::list<std::shared_ptr<EventConfig>> dynamicControls;
     std::list<std::shared_ptr<EventConfig>> dynamicCommands;
 };

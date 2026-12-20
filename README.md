@@ -13,66 +13,115 @@ This project requires few opensource dependencies for compilation and execution 
 
 ### 2.1. Setup Development Environment
 
-To compile this project we need to setup the cross compiling environment for ARM architecture.
+To compile this project we need to setup the cross compiling environment for ARM architecture. Here we are using Ubuntu 22.04 as an example:
 
-#### **NOTE: This project was written in Ubuntu 20.04-WSL. (*Linux Kernel newer or equal to 6.2 (6.6 recommended)*)
-
-#### 2.1.1. Install ARM Cross-compiler toolchain : [**Compiler**](https://developer.arm.com/downloads/-/gnu-a)
-Recommended : gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu.tar.xz
-
-#### 2.1.2. Install the latest CMake for compilation of project.
+Firstly, make sure you have setup the commonly-used development tools using the following commands:
 
 ```bash
-sudo apt-get -y install cmake
+sudo apt update
+sudo apt upgrade
+sudo apt install autoconf automake build-essential cmake git wget yasm # you may install more packages if you need them.
 ```
 
-#### 2.1.3. Follow the below commands to setup your compiler
+Secondly, search the toolchain version that the system can support using the following command:
 
-##### Copy the compressed compiler in /local/ in your machine. Unzip the compiler in /local/
 ```bash
-cd /local/
-tar -xvf ./gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu.tar.xz
+sudo apt search aarch64-linux-gnu
 ```
 
-##### Create toolchain directory
-```bash
-sudo mkdir -p /usr/aarch64-linux-gnu
+You may see the following results of the searching:
+```
+g++-10-aarch64-linux-gnu/jammy-updates,jammy-security 10.5.0-1ubuntu1~22.04cross1 amd64
+  GNU C++ compiler (cross compiler for arm64 architecture)
+
+g++-11-aarch64-linux-gnu/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04cross1 amd64
+  GNU C++ compiler (cross compiler for arm64 architecture)
+
+g++-12-aarch64-linux-gnu/jammy-updates,jammy-security 12.3.0-1ubuntu1~22.04cross1 amd64
+  GNU C++ compiler (cross compiler for arm64 architecture)
+
+g++-9-aarch64-linux-gnu/jammy-updates,jammy-security 9.5.0-1ubuntu1~22.04cross1 amd64
+  GNU C++ compiler (cross compiler for arm64 architecture)
+
+g++-aarch64-linux-gnu/jammy,now 4:11.2.0-1ubuntu1 amd64 [installed]
+  GNU C++ compiler for the arm64 architecture
+
+gcc-10-aarch64-linux-gnu/jammy-updates,jammy-security 10.5.0-1ubuntu1~22.04cross1 amd64
+  GNU C compiler (cross compiler for arm64 architecture)
+
+gcc-10-aarch64-linux-gnu-base/jammy-updates,jammy-security 10.5.0-1ubuntu1~22.04cross1 amd64
+  GCC, the GNU Compiler Collection (base package)
+
+gcc-10-plugin-dev-aarch64-linux-gnu/jammy-updates,jammy-security 10.5.0-1ubuntu1~22.04cross1 amd64
+  Files for GNU GCC plugin development.
+
+gcc-11-aarch64-linux-gnu/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04cross1 amd64
+  GNU C compiler (cross compiler for arm64 architecture)
+
+gcc-11-aarch64-linux-gnu-base/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04cross1 amd64
+  GCC, the GNU Compiler Collection (base package)
+
+gcc-11-plugin-dev-aarch64-linux-gnu/jammy-updates,jammy-security 11.4.0-1ubuntu1~22.04cross1 amd64
+  Files for GNU GCC plugin development.
+
+gcc-12-aarch64-linux-gnu/jammy-updates,jammy-security 12.3.0-1ubuntu1~22.04cross1 amd64
+  GNU C compiler (cross compiler for arm64 architecture)
+
+gcc-12-aarch64-linux-gnu-base/jammy-updates,jammy-security 12.3.0-1ubuntu1~22.04cross1 amd64
+  GCC, the GNU Compiler Collection (base package)
+
+gcc-12-plugin-dev-aarch64-linux-gnu/jammy-updates,jammy-security 12.3.0-1ubuntu1~22.04cross1 amd64
+  Files for GNU GCC plugin development.
+
+gcc-9-aarch64-linux-gnu/jammy-updates,jammy-security 9.5.0-1ubuntu1~22.04cross1 amd64
+  GNU C compiler (cross compiler for arm64 architecture)
+
+gcc-9-aarch64-linux-gnu-base/jammy-updates,jammy-security 9.5.0-1ubuntu1~22.04cross1 amd64
+  GCC, the GNU Compiler Collection (base package)
+
+gcc-9-plugin-dev-aarch64-linux-gnu/jammy-updates,jammy-security 9.5.0-1ubuntu1~22.04cross1 amd64
+  Files for GNU GCC plugin development.
+
+gcc-aarch64-linux-gnu/jammy,now 4:11.2.0-1ubuntu1 amd64 [installed]
+  GNU C compiler for the arm64 architecture
 ```
 
-##### Copy toolchain files to dst directory
+Thirdly, using the following command to install aarch64 cross-compiling toolchain:
+
 ```bash
-cd gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu
-sudo cp -r ./* /usr/aarch64-linux-gnu
+sudo apt install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu g++-aarch64-linux-gnu
 ```
 
-##### Add paths for the environment
+You are free to use other version of gcc/g++ if you have any perticular requirements.
+
+After the installation completes, you may using the following commands to check if the installation succeeded:
+
 ```bash
-export ARCH=arm64
-export PATH="$PATH:/usr/aarch64-linux-gnu/bin"
-export PATH="$PATH:/pkg/asw/compilers/gnu/linaro-toolchain/5.1/bin/"
-export CROSS_COMPILE=/local/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
+aarch64-linux-gnu-gcc --version
+aarch64-linux-gnu-g++ --version
 ```
 
-##### To check if the compiler is properly set use the below commands
-```bash
-aarch64-none-linux-gnu-gcc -v
-aarch64-none-linux-gnu-g++ -v
-```
-
-##### Setup the include file for linux headers
-```bash
-cd /usr/aarch64-linux-gnu/aarch64-none-linux-gnu/libc/usr/include
-sudo mv linux linux_bak
-sudo ln -s /usr/include/linux ./linux
-```
+If the commands return the version number of gcc/g++, then the installation completed.
 
 ### 2.2 Install and compile the dependent projects
 
 Run the script [**prepare_3p_module.sh**](https://github.com/quic/v4l-video-test-app/blob/master/third-parties/prepare_3p_module.sh) present in [**v4l_video_test_app/third-parties**](https://github.com/quic/v4l-video-test-app/tree/master/third-parties) folder to clone, compile and install the shared libraries and include file.
 
-##### **NOTE: The install location of output headers & libs can be modified in this script. Update the top-level [**CMakeLists.txt**](https://github.com/quic/v4l-video-test-app/blob/master/CMakeLists.txt) to make sure that they can be found.
+##### **NOTE: The install location of output headers & libs can be modified in this script. Update the top-level [**CMakeLists.txt**](https://github.com/quic/v4l-video-test-app/blob/master/CMakeLists.txt) to make sure that they can be found.**
 
 #### 2.2.1. Follow the below commands to compile the third party dependencies
+##### Update compiler path according to your environment
+You should check where your compilers locate. If you use the previous commands above, you may see them in the following location with the following command:
+```bash
+$ which aarch64-linux-gnu-gcc
+/usr/bin/aarch64-linux-gnu-gcc
+$ which aarch64-linux-gnu-g++
+/usr/bin/aarch64-linux-gnu-g++
+```
+**NOTE: The compiler path in aarch64_toolchain.cmake should be set as these paths.**
+
+**NOTE: The same path should be set to CMAKE_C_COMPILER and CMAKE_CXX_COMPILER in project CMakelists.txt.**
+
 ##### Give prepare_3p_module.sh executable rights and run the scripts
 ```bash
 cd v4l-video-test-app/third-parties
@@ -87,6 +136,7 @@ Once the environment is set and dependent projects are install we are ready for 
 Run script [**build.sh**](https://github.com/quic/v4l-video-test-app/blob/master/build.sh) to build the project. This would build the project into an executable file **"iris_v4l2_test"** in "v4l_video_test_app/build" folder.
 
 #### 2.3.1. Follow the below commands to compile the executable
+
 ##### Give build.sh executable rights and run the scripts
 ```bash
 cd v4l-video-test-app/
@@ -121,6 +171,53 @@ chmod +x iris_v4l2_test
 ```bash
 ./iris_v4l2_test --loglevel 12 --config ./data/config/h264Decoder.json
 ```
+### 2.4 Build this project natively
+
+In some conditions, this project can be built with native libs (for example, to be built within the building process of system distros, or for local development and testing on an x86_64 host).
+
+#### 2.4.1. How it works
+
+When the CMake option `-DIRIS_FORCE_NATIVE=ON` is passed, the build system skips the aarch64 cross-compilation toolchain and uses the host's native compiler and system-installed libraries instead. In this mode, CMake resolves the following dependencies via the host package manager rather than from the pre-built third-party binaries under `third-parties/`:
+
+- **FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, `libavutil`) — located via `pkg-config`
+- **JsonCpp** — located via CMake's `find_package`
+
+#### 2.4.2. Install required dependencies
+
+Make sure the following packages are installed on your host system before building:
+
+```bash
+sudo apt update
+sudo apt install -y pkg-config libavformat-dev libavcodec-dev libswresample-dev libavutil-dev libjsoncpp-dev
+```
+
+| Package | Purpose |
+|---|---|
+| `pkg-config` | Required by CMake to locate FFmpeg libraries |
+| `libavformat-dev` | FFmpeg demuxer (avformat) |
+| `libavcodec-dev` | FFmpeg codec (avcodec) |
+| `libswresample-dev` | FFmpeg resampler (swresample) |
+| `libavutil-dev` | FFmpeg utility (avutil) |
+| `libjsoncpp-dev` | JSON configuration parser |
+
+#### 2.4.3. Build with native mode
+
+Pass `-DIRIS_FORCE_NATIVE=ON` to CMake when configuring the build. The provided `build.sh` already includes this flag:
+
+```bash
+cd v4l-video-test-app/
+chmod +x build.sh
+./build.sh
+```
+
+The script runs the following CMake commands internally:
+
+```bash
+cmake .. -DCMAKE_BUILD_TYPE=Debug -DIRIS_FORCE_NATIVE=ON
+cmake --build .
+```
+
+On a successful build, the executable `iris_v4l2_test` will be produced in the `build/` directory.
 
 ## 3. Tags Table
 
@@ -167,6 +264,8 @@ This table specify the valid set of tags and it's possible value for creation of
 | 18    | "InputBufferCount"     | Max Number of Input Buffers to circulate for test execution    | Integer        | Dec: [1,16] Enc: [1,32]        | Optional                   |
 |       |                        |                                                                |                |                                |                            |
 | 19    | "OutputBufferCount"    | Max Number of Output Buffers to circulate for test execution   | Integer        | Dec: [1,16] Enc: [1,32]        | Optional                   |
+|       |                        |                                                                |                |                                |                            |
+| 20    | "StaticOptions"        | Other options needed during initialization of the app          | Array          | Values from Options Table      | Optional                   |
 |       |                        |                                                                |                |                                |                            |
 
 ## 4. Controls Table
@@ -268,7 +367,27 @@ This table specify the vaild controls which can be used and their possible value
 |       |                        |                             |                |                                                                    |                           |
 | 46    | Static Control         | "BasePriorityID"            | "Int"          | [0, 63]                                                            | Optional                  |
 |       |                        |                             |                |                                                                    |                           |
+| 47    | Static Control         | "LoopFilterMode"            | "String"       | {"ENABLED", "DISABLED", "DISABLED_AT_SLICE_BOUNDARY"}              | Optional                  |
+|       |                        |                             |                |                                                                    |                           |
+| 48    | Static Control         | "LFAlphaOffset"             | "Int"          | [-6, 6]                                                            | Optional                  |
+|       |                        |                             |                |                                                                    |                           |
+| 49    | Static Control         | "LFBetaOffset"              | "Int"          | [-6, 6]                                                            | Optional                  |
+|       |                        |                             |                |                                                                    |                           |
 
-## 5. License
+## 5. Options Table
+
+| S.No. | Id                     | Vtype                       | Value                             | Mandatory / Optional      |
+|:-----:|:----------------------:|:---------------------------:|:---------------------------------:|:-------------------------:|
+|       |                        |                             |                                   |                           |
+|   1   | ColorSpacePrimaries    |  "String"                   |{"DEFAULT","SMPTE170M","SMPTE240M","REC709","BT878","470_SYSTEM_M","470_SYSTEM_BG","JPEG","SRGB","OPRGB","BT2020","RAW","DCI_P3",}|         Optional          |
+|       |                        |                             |                                                                                                                                  |                           |
+|   2   | ColorSpaceMatrix       |  "String"                   |{"DEFAULT","601","709","XV601","XV709","SYCC","BT2020","BT2020_CONST_LUM","SMPTE240M"}                                            |         Optional          |
+|       |                        |                             |                                                                                                                                  |                           |
+|   3   | ColorSpaceTransfer     |  "String"                   |{"DEFAULT","709","SRGB","OPRGB","SMPTE240M","NONE","DCI_P3","SMPTE2084"              }                                            |         Optional          |
+|       |                        |                             |                                                                                                                                  |                           |
+|   4   | ColorSpaceRangefer     |  "String"                   |{"DEFAULT","FULL_RANGE","LIM_RANGE",}                                                                                             |         Optional          |
+|       |                        |                             |                                                                                                                                  |                           |
+
+## 6. License
 
 Project is licensed under the **BSD-3-Clause-Clear License**. See [LICENSE.txt](https://github.com/quic/v4l-video-test-app/blob/master/LICENSE.txt) for the full license text.

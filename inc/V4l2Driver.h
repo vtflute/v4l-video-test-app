@@ -8,19 +8,17 @@
 #ifndef _TEST_DRIVER_H_
 #define _TEST_DRIVER_H_
 
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <thread>
 
-#include <linux/v4l2-common.h>
-#include <linux/v4l2-controls.h>
-#include <linux/videodev2.h>
-#include <linux/dma-heap.h>
-#include <sys/mman.h>
-
+#include "Buffer.h"
 #include "ConfigParser.h"
 #include "Log.h"
+
+#include "v4l2_vidc_extensions.h"
 
 #ifndef V4L2_CID_MPEG_VIDEO_LTR_COUNT
 #define V4L2_CID_MPEG_VIDEO_LTR_COUNT                       (V4L2_CID_MPEG_BASE + 232)
@@ -58,6 +56,10 @@ enum v4l2_mpeg_video_intra_refresh_period_type {
 
 #ifndef V4L2_PIX_FMT_QC10C
 #define V4L2_PIX_FMT_QC10C                                  v4l2_fourcc('Q', '1', '0', 'C')
+#endif
+
+#ifndef V4L2_PIX_FMT_AV1
+#define V4L2_PIX_FMT_AV1                                    v4l2_fourcc('A', 'V', '0', '1')
 #endif
 
 #define INPUT_MPLANE V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE
@@ -204,6 +206,8 @@ class V4l2Driver {
     int OpenDMAHeap(std::string device);
     void CloseDMAHeap();
     int AllocDMABuffer(uint64_t size, int* fd);
+    int AllocMMAPBuffer(std::shared_ptr<MMAPBuffer> mmapBuf,
+                        std::shared_ptr<v4l2_buffer> buf);
 
     int registerCallbacks(std::shared_ptr<V4l2DriverCallback> cb);
     int threadLoop();
@@ -222,6 +226,7 @@ class V4l2Driver {
     int getSelection(struct v4l2_selection* sel);
     int getControl(struct v4l2_control* ctrl);
     int setControl(struct v4l2_control* ctrl);
+    int setMemoryType(unsigned int memoryType);
     int reqBufs(struct v4l2_requestbuffers* reqBufs);
     int queueBuf(v4l2_buffer* buf);
 
@@ -233,9 +238,13 @@ class V4l2Driver {
     int enumFormat(struct v4l2_fmtdesc* fmtdesc);
     int enumFramesize(struct v4l2_frmsizeenum* frmsize);
     int enumFrameInterval(struct v4l2_frmivalenum* fival);
+    bool validateCapabilityRange(int32_t id, int32_t val);
 
     int isMatchVideoDevice(int domain, int fd, const char* name);
     int queryMenu(v4l2_querymenu* querymenu);
+    void beginSeek();
+    void endSeek();
+    bool getDequeueOutputDone() { return !mHasOutputBuffer; };
 
   private:
     int mFd = -1;
@@ -247,11 +256,17 @@ class V4l2Driver {
     bool mPollThreadExit = false;
     bool mPollThreadPaused = false;
 
+    unsigned int mMemoryType = 0;
+
     std::mutex mPollThreadLock;
     std::condition_variable mPauser;
 
     std::shared_ptr<V4l2DriverCallback> mCb;
     std::shared_ptr<std::thread> mPollThread;
+
+    std::atomic_bool mBufferQueued = false;
+    std::atomic_bool mHasOutputBuffer = false;
+    std::atomic_bool mSeeking = false;
 };
 
 #endif

@@ -43,13 +43,6 @@ class MapBuf {
     bool mIsMappingDone;
 };
 
-struct DMABuffer {
-    explicit DMABuffer(uint32_t size, int fd);
-    ~DMABuffer();
-    uint32_t mSize;
-    int mFd;
-};
-
 class V4l2CodecCallback {
   public:
     V4l2CodecCallback() = delete;
@@ -102,6 +95,11 @@ class V4l2Codec {
         mHeight = height;
         return 0;
     }
+    int setDownScaleResolution(int DownScaleWidth, int DownScaleHeight) {
+        mDownScaleWidth = DownScaleWidth;
+        mDownScaleHeight = DownScaleHeight;
+        return 0;
+    }
     int getFrameWidth() const { return mWidth; }
     int getFrameHeight() const { return mHeight; }
     int getFrameStride() const { return mStride; }
@@ -131,15 +129,17 @@ class V4l2Codec {
     int queueBuffer(std::shared_ptr<v4l2_buffer> buffer);
     int setOutputBufferData(std::shared_ptr<v4l2_buffer> buf);
     int setDump(std::string inputFile, std::string outputFile);
+    int setMemoryType(std::string memoryType);
 
   protected:
-    std::mutex mBufLock;
+    std::mutex mInputBufLock;
+    std::mutex mOutputBufLock;
     std::shared_ptr<V4l2Driver> mV4l2Driver;
 
     std::map<int, int> mIDRSeek, mRandomSeek;
 
-    std::unordered_map<int, std::shared_ptr<DMABuffer>> mInputDMABuffersPool;
-    std::unordered_map<int, std::shared_ptr<DMABuffer>> mOutputDMABuffersPool;
+    std::unordered_map<int, std::shared_ptr<Buffer>> mInputBuffersPool;
+    std::unordered_map<int, std::shared_ptr<Buffer>> mOutputBuffersPool;
 
     std::list<std::shared_ptr<v4l2_buffer>> mInputBufs;
     std::list<std::shared_ptr<v4l2_buffer>> mPendingInputBufs;
@@ -156,13 +156,15 @@ class V4l2Codec {
   public:
     int populateStaticConfigs(
         std::list<std::shared_ptr<EventConfig>> cfgControls);
+    int populateStaticOptions(
+        std::list<std::shared_ptr<EventConfig>> cfgControls);
     int populateDynamicConfigs(
         std::list<std::shared_ptr<EventConfig>> cfgControls);
     int populateDynamicCommands(
         std::list<std::shared_ptr<EventConfig>> commands);
     bool fillCfgCtrls(std::shared_ptr<EventConfig> ctrl, unsigned int* id,
                       int* value);
-    void freeBuffers(enum port_type port);
+    int freeBuffers(enum port_type port);
     bool isInputPortStarted() const { return mInputStreamonDone; }
     void setInputPortStarted(bool isStarted) { mInputStreamonDone = isStarted; }
     bool isOutputPortStarted() const { return mOutputStreamonDone; }
@@ -209,6 +211,8 @@ class V4l2Codec {
     int mOutputSize = 0;
     int mWidth = 0;
     int mHeight = 0;
+    int mDownScaleWidth = 0;
+    int mDownScaleHeight = 0;
     int mOBufWidth = 0;
     int mOBufHeight = 0;
     int mStride = 0;
@@ -231,6 +235,7 @@ class V4l2Codec {
     unsigned int mPixelFmt = 0;
     unsigned int mCodecFmt = 0;
 
+    unsigned int mMemoryType = 0;
 };
 
 #endif
